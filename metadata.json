@@ -1,0 +1,8 @@
+{
+  "name": "Aetheris — Studio IA Multi-Modèles",
+  "description": "Plateforme SaaS unifiée pour interagir avec 10 modèles d'intelligence artificielle dans leur environnement dédié, avec proxy serveur sécurisé et authentification Google ou par lien e-mail.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
