@@ -130,3 +130,57 @@
     transition: none;
   }
 }
+
+/* Claude faithful theme tokens (light & dark) */
+.claude-theme {
+  --cl-bg: #faf9f5;
+  --cl-side: #f5f4ee;
+  --cl-card: #ffffff;
+  --cl-text: #1f1e1d;
+  --cl-muted: #73726c;
+  --cl-line: #e6e3d9;
+  --cl-accent: #c96442;
+  --cl-accent-h: #b5573a;
+  --cl-hover: #ece9de;
+  background-color: var(--cl-bg);
+  color: var(--cl-text);
+}
+
+.dark .claude-theme {
+  --cl-bg: #262624;
+  --cl-side: #1f1e1d;
+  --cl-card: #30302e;
+  --cl-text: #f1efe8;
+  --cl-muted: #a09f97;
+  --cl-line: #3d3c39;
+  --cl-accent: #d97757;
+  --cl-accent-h: #e48a6c;
+  --cl-hover: #3a3936;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .claude-spark-go {
+    animation: claude-spin 1.2s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  .claude-mic-rec {
+    animation: claude-pulse 1s infinite;
+  }
+}
+
+@keyframes claude-spin {
+  from {
+    transform: rotate(-90deg) scale(0.6);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes claude-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+

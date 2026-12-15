@@ -1,7 +1,6 @@
 import 'dotenv/config';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import fs from 'node:fs';
-import net from 'node:net';
 import path from 'node:path';
 import { initializeApp, getApps, getApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
@@ -12,6 +11,22 @@ import {
   type AIModelDescriptor,
   type ValidatedChatRequest,
 } from './src/shared/models.ts';
+import { listWorkspaceFiles } from './src/server/agentSandbox.ts';
+import {
+  proposeDirectSkillInstallSession,
+  readWorkspacePreviewFile,
+  resolvePendingToolDecisions,
+  startOrContinueAgentTask,
+} from './src/server/agentService.ts';
+import { listInstalledWorkspaceSkills } from './src/server/skillInstaller.ts';
+import { fetchSafePublicUrl, gatherWebGroundingContext } from './src/server/webAccess.ts';
+import {
+  buildWorkspaceConnectorSnapshot,
+  fetchGitHubConnectorData,
+  fetchRestApiConnectorData,
+  resolveDynamicConnectorContexts,
+  type CustomConnectorPayload,
+} from './src/server/connectorService.ts';
 
 interface FirebaseAppletConfig {
   projectId?: string;
@@ -309,6 +324,22 @@ async function requireFirebaseAuth(req: AuthenticatedRequest, res: Response, nex
   }
 }
 
+function requireAgentOwner(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  const rawOwners = (process.env.AGENT_OWNER_EMAIL || 'honoramsstudent@gmail.com').trim();
+  const allowedEmails = rawOwners
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  const email = (req.userEmail || '').trim().toLowerCase();
+  if (!email || !allowedEmails.includes(email)) {
+    res.status(403).json({
+      error: 'Accès refusé : le Terminal Agent est réservé uniquement à votre compte connecté.',
+    });
+    return;
+  }
+  next();
+}
+
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
@@ -322,7 +353,8 @@ async function startServer() {
         segment === '.git' ||
         segment === '.gitignore' ||
         segment === '.claude' ||
-        segment === '.playwright-cli',
+        segment === '.playwright-cli' ||
+        segment === 'workspace',
     );
     if (blocked) {
       res.status(404).end();
@@ -369,11 +401,47 @@ async function startServer() {
     const chatPayload: ValidatedChatRequest = validation.data;
     const gateway = catalog.modelGatewayMap.get(chatPayload.model) ?? GATEWAYS[0];
 
-    // Ensure high/extra/ultra reasoning models have ample token headroom so thinking never starves the answer
+    let effectiveMessages = chatPayload.messages;
+    const lastUserIndex = [...chatPayload.messages].reverse().findIndex((m) => m.role === 'user');
+    if (lastUserIndex !== -1) {
+      const realIdx = chatPayload.messages.length - 1 - lastUserIndex;
+      const userQuery = chatPayload.messages[realIdx].content;
+
+      const [webCtx, dynamicConnectorCtxs] = await Promise.all([
+        chatPayload.web_search
+          ? gatherWebGroundingContext(userQuery).catch(() => ({ contextText: '', results: [] }))
+          : Promise.resolve({ contextText: '', results: [] }),
+        chatPayload.custom_connectors.length > 0
+          ? resolveDynamicConnectorContexts(chatPayload.custom_connectors).catch(() => [])
+          : Promise.resolve([]),
+      ]);
+
+      const extraBlocks: string[] = [];
+      if (webCtx.contextText) extraBlocks.push(webCtx.contextText);
+      if (chatPayload.include_workspace) {
+        const ws = buildWorkspaceConnectorSnapshot();
+        extraBlocks.push(`[Connecteur ${ws.title}]\n${ws.summary}`);
+      }
+      if (dynamicConnectorCtxs.length > 0) {
+        extraBlocks.push(...dynamicConnectorCtxs);
+      }
+
+      if (extraBlocks.length > 0) {
+        effectiveMessages = [
+          ...chatPayload.messages.slice(0, realIdx),
+          { role: 'system', content: extraBlocks.join('\n\n') },
+          ...chatPayload.messages.slice(realIdx),
+        ];
+      }
+    }
+
+    // Keep fast modes snappy while guaranteeing headroom for deep reasoning modes
     const effectiveMaxTokens =
       chatPayload.reasoning_effort === 'high'
         ? Math.max(chatPayload.max_tokens, 4096)
-        : Math.max(chatPayload.max_tokens, 2400);
+        : chatPayload.reasoning_effort === 'medium'
+          ? Math.max(chatPayload.max_tokens, 2400)
+          : chatPayload.max_tokens;
 
     const startedAt = Date.now();
     const controller = new AbortController();
@@ -387,7 +455,7 @@ async function startServer() {
 
     const upstreamBody: Record<string, unknown> = {
       model: chatPayload.model,
-      messages: chatPayload.messages,
+      messages: effectiveMessages,
       temperature: chatPayload.temperature,
       max_tokens: effectiveMaxTokens,
       stream: chatPayload.stream,
@@ -535,78 +603,213 @@ async function startServer() {
       ? (req.body as { url: string }).url.trim()
       : '';
 
-    let parsed: URL;
-    try {
-      parsed = new URL(rawUrl);
-    } catch {
-      res.status(400).json({ error: 'URL invalide. Utilisez une adresse complète https://…' });
+    const result = await fetchSafePublicUrl(rawUrl, 14_000);
+    if (result.ok === false) {
+      res.status(400).json({ error: result.error });
       return;
     }
 
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      res.status(400).json({ error: 'Seuls les protocoles HTTP et HTTPS sont autorisés.' });
-      return;
-    }
-
-    const host = parsed.hostname.toLowerCase();
-    const isPrivateIp = (ip: string): boolean => {
-      if (ip.startsWith('10.') || ip.startsWith('127.') || ip.startsWith('169.254.') || ip === '0.0.0.0') return true;
-      if (ip.startsWith('192.168.')) return true;
-      const m172 = ip.match(/^172\.(\d+)\./);
-      if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true;
-      if (ip === '::1' || ip.startsWith('fc') || ip.startsWith('fd') || ip.startsWith('fe80')) return true;
-      return false;
-    };
-
-    if (
-      host === 'localhost' ||
-      host.endsWith('.local') ||
-      host.endsWith('.internal') ||
-      (net.isIP(host) !== 0 && isPrivateIp(host))
-    ) {
-      res.status(400).json({ error: 'Adresse interne ou locale non autorisée.' });
-      return;
-    }
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
-    try {
-      const upstream = await fetch(parsed.toString(), {
-        method: 'GET',
-        headers: { 'User-Agent': 'Aetheris-Connector/1.0', Accept: 'text/html,text/plain,application/json' },
-        redirect: 'follow',
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-      if (!upstream.ok) {
-        res.status(502).json({ error: `Impossible de lire la page (${upstream.status}).` });
-        return;
-      }
-
-      const rawText = (await upstream.text()).slice(0, 140_000);
-      const titleMatch = rawText.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-      const title = (titleMatch?.[1] || host).replace(/\s+/g, ' ').trim().slice(0, 140);
-      const cleaned = rawText
-        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/&nbsp;/gi, ' ')
-        .replace(/&amp;/gi, '&')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 14_000);
-
-      if (!cleaned) {
-        res.status(422).json({ error: 'Aucun contenu textuel exploitable trouvé sur cette page.' });
-        return;
-      }
-
-      res.json({ title, url: parsed.toString(), text: cleaned });
-    } catch {
-      clearTimeout(timer);
-      res.status(502).json({ error: 'Délai dépassé ou erreur réseau lors de la lecture de cette URL.' });
-    }
+    res.json({ title: result.title, url: result.url, text: result.text });
   });
+
+  app.post('/api/connector', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+      string,
+      unknown
+    >;
+    const kind = typeof body.kind === 'string' ? body.kind.trim() : '';
+    const target = typeof body.target === 'string' ? body.target.trim() : '';
+
+    if (kind === 'workspace') {
+      const ws = buildWorkspaceConnectorSnapshot();
+      res.json({ title: ws.title, text: ws.summary });
+      return;
+    }
+
+    if (kind === 'github') {
+      const gh = await fetchGitHubConnectorData(target);
+      if (gh.ok === false) {
+        res.status(400).json({ error: gh.error });
+        return;
+      }
+      res.json({ title: gh.title, text: gh.summary });
+      return;
+    }
+
+    if (kind === 'rest_api') {
+      const apiRes = await fetchRestApiConnectorData(target);
+      if (apiRes.ok === false) {
+        res.status(400).json({ error: apiRes.error });
+        return;
+      }
+      res.json({ title: apiRes.title, text: apiRes.summary });
+      return;
+    }
+
+    if (kind === 'web_page') {
+      const page = await fetchSafePublicUrl(target, 14_000);
+      if (page.ok === false) {
+        res.status(400).json({ error: page.error });
+        return;
+      }
+      res.json({ title: page.title, text: `Source : ${page.url}\n${page.text}` });
+      return;
+    }
+
+    res.status(400).json({ error: 'Type de connecteur non reconnu.' });
+  });
+
+  app.post(
+    '/api/agent',
+    requireFirebaseAuth,
+    requireAgentOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+        string,
+        unknown
+      >;
+      const action = typeof body.action === 'string' ? body.action.trim() : 'start';
+      const anthropicKey = (process.env.ANTHROPIC_API_KEY || '').trim();
+      const requestedModel = typeof body.model === 'string' ? body.model.trim() : '';
+
+      if (action === 'workspace_files') {
+        res.json({
+          files: listWorkspaceFiles(),
+          installedSkills: listInstalledWorkspaceSkills(),
+          anthropicConfigured: Boolean(anthropicKey),
+          gatewayConfigured: GATEWAYS.length > 0,
+        });
+        return;
+      }
+
+      if (action === 'read_file') {
+        const relPath = typeof body.path === 'string' ? body.path : '';
+        const preview = readWorkspacePreviewFile(relPath);
+        if (preview.ok === false) {
+          res.status(400).json({ error: preview.error });
+          return;
+        }
+        res.json(preview);
+        return;
+      }
+
+      if (!anthropicKey && GATEWAYS.length === 0) {
+        res.status(503).json({
+          error:
+            'Aucune clé API serveur (AI_GATEWAY_API_KEY ou ANTHROPIC_API_KEY) n’est configurée dans les Secrets.',
+        });
+        return;
+      }
+
+      const catalog = getFastCatalogSnapshot() ?? (await fetchLiveModels());
+      const resolvedGateway =
+        (requestedModel ? catalog.modelGatewayMap.get(requestedModel) : undefined) ?? GATEWAYS[0];
+
+      try {
+        if (action === 'install_skill') {
+          const sourceUrl = typeof body.sourceUrl === 'string' ? body.sourceUrl.trim() : '';
+          const skillMarkdown =
+            typeof body.skillMarkdown === 'string' ? body.skillMarkdown.trim() : '';
+          const skillName = typeof body.skillName === 'string' ? body.skillName.trim() : '';
+          if (!sourceUrl && !skillMarkdown) {
+            res.status(400).json({ error: 'Fournissez une URL GitHub ou le texte du skill.' });
+            return;
+          }
+          const turn = proposeDirectSkillInstallSession({
+            requestedModel,
+            anthropicApiKey: anthropicKey || undefined,
+            gateway: resolvedGateway,
+            ownerUid: req.userUid!,
+            sourceUrl: sourceUrl || undefined,
+            skillMarkdown: skillMarkdown || undefined,
+            skillName: skillName || undefined,
+          });
+          res.json(turn);
+          return;
+        }
+
+        if (action === 'decide') {
+          const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+          const rawDecisions =
+            body.decisions && typeof body.decisions === 'object' && !Array.isArray(body.decisions)
+              ? (body.decisions as Record<string, unknown>)
+              : null;
+
+          if (!sessionId || !rawDecisions) {
+            res.status(400).json({ error: 'sessionId et decisions sont requis.' });
+            return;
+          }
+
+          const decisions: Record<string, 'approve' | 'deny'> = {};
+          for (const [k, v] of Object.entries(rawDecisions)) {
+            decisions[k] = v === 'approve' ? 'approve' : 'deny';
+          }
+
+          const turn = await resolvePendingToolDecisions({
+            anthropicApiKey: anthropicKey || undefined,
+            gateway: resolvedGateway,
+            ownerUid: req.userUid!,
+            sessionId,
+            decisions,
+          });
+          res.json(turn);
+          return;
+        }
+
+        const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+        const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : undefined;
+        const rawEffort = typeof body.effort === 'string' ? body.effort.trim().toLowerCase() : 'low';
+        const effort: 'low' | 'medium' | 'high' =
+          rawEffort === 'high' ? 'high' : rawEffort === 'medium' ? 'medium' : 'low';
+
+        const customConnectors: CustomConnectorPayload[] = [];
+        if (Array.isArray(body.customConnectors)) {
+          for (const item of body.customConnectors.slice(0, 6)) {
+            if (!item || typeof item !== 'object') continue;
+            const obj = item as Record<string, unknown>;
+            const id = typeof obj.id === 'string' ? obj.id.trim().slice(0, 64) : '';
+            const name = typeof obj.name === 'string' ? obj.name.trim().slice(0, 60) : '';
+            const kind = obj.kind === 'url' ? 'url' : obj.kind === 'context' ? 'context' : null;
+            if (!id || !name || !kind) continue;
+            customConnectors.push({
+              id,
+              name,
+              kind,
+              targetUrl:
+                typeof obj.targetUrl === 'string' ? obj.targetUrl.trim().slice(0, 600) : undefined,
+              instructions:
+                typeof obj.instructions === 'string'
+                  ? obj.instructions.trim().slice(0, 2500)
+                  : undefined,
+            });
+          }
+        }
+
+        if (!prompt || prompt.length > 16000) {
+          res.status(400).json({
+            error: 'La consigne doit contenir entre 1 et 16 000 caractères.',
+          });
+          return;
+        }
+
+        const turn = await startOrContinueAgentTask({
+          anthropicApiKey: anthropicKey || undefined,
+          gateway: resolvedGateway,
+          requestedModel,
+          effort,
+          customConnectors,
+          ownerUid: req.userUid!,
+          prompt,
+          sessionId,
+        });
+        res.json(turn);
+      } catch (err) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Erreur du Terminal Agent.',
+        });
+      }
+    },
+  );
 
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {

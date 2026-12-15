@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude – Accueil interactif</title>
+<style>
+:root{--bg:#faf9f5;--side:#f5f4ee;--card:#fff;--text:#1f1e1d;--muted:#73726c;--line:#e6e3d9;--accent:#c96442;--accent-h:#b5573a;--hover:#ece9de;
+--serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+[data-theme=dark]{--bg:#262624;--side:#1f1e1d;--card:#30302e;--text:#f1efe8;--muted:#a09f97;--line:#3d3c39;--hover:#3a3936;--accent:#d97757;--accent-h:#e48a6c}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{font-family:var(--sans);background:var(--bg);color:var(--text);display:flex;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:left}
+input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.hidden{display:none!important}
+
+aside{width:272px;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:14px 10px;flex-shrink:0;transition:transform .2s;position:relative}
+.brand{font-family:var(--serif);font-size:22px;padding:6px 10px 14px;display:flex;align-items:center;gap:8px}
+.row{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;font-size:14px;width:100%}
+.row:hover,.row.on{background:var(--hover)}
+.new{color:var(--accent);font-weight:600}
+.recent{margin-top:18px;overflow:auto;flex:1}
+.recent h2{font-size:12px;font-weight:500;color:var(--muted);padding:0 10px 6px}
+.recent .row{color:var(--muted);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.user{display:flex;align-items:center;gap:10px;padding:10px;border-top:1px solid var(--line);margin-top:8px;font-size:14px;border-radius:8px;width:100%}
+.user:hover{background:var(--hover)}
+.user small{display:block;color:var(--muted);font-size:12px}
+.avatar{width:32px;height:32px;border-radius:50%;background:var(--text);color:var(--bg);display:grid;place-items:center;font-weight:600;font-size:13px}
+
+main{flex:1;display:flex;flex-direction:column;align-items:center;min-width:0;position:relative;padding:0 20px 14px}
+.top{width:100%;display:flex;align-items:center;justify-content:space-between;padding:14px 0;min-height:56px}
+.top h3{font-weight:500;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.icon{width:34px;height:34px;border-radius:8px;display:grid;place-items:center;color:var(--muted);flex-shrink:0}
+.icon:hover{background:var(--hover);color:var(--text)}
+.menu-btn{display:none}
+.pill{font-size:13px;color:var(--muted);border:1px solid var(--line);padding:5px 12px;border-radius:999px}
+.pill:hover{background:var(--hover)}
+.stage{flex:1;width:100%;display:flex;flex-direction:column;align-items:center;min-height:0}
+[data-view=home] .stage{justify-content:center;padding-bottom:60px}
+[data-view=chat] .stage{justify-content:flex-end}
+
+.hello{display:flex;align-items:center;gap:14px;margin-bottom:26px}
+.hello h1{font-family:var(--serif);font-weight:400;font-size:clamp(30px,5vw,42px)}
+.spark{width:38px;height:38px;color:var(--accent)}
+@media (prefers-reduced-motion:no-preference){.spark.go{animation:spin 1.4s cubic-bezier(.2,.7,.2,1)}}
+@keyframes spin{from{transform:rotate(-90deg) scale(.6);opacity:0}to{transform:none;opacity:1}}
+
+#msgs{width:100%;max-width:720px;flex:1;overflow:auto;padding:10px 4px 18px;display:flex;flex-direction:column;gap:18px}
+.m{max-width:85%;line-height:1.6;font-size:15.5px;white-space:pre-wrap}
+.m.u{align-self:flex-end;background:var(--hover);padding:10px 15px;border-radius:16px}
+.m.c{align-self:flex-start;font-family:var(--serif);font-size:16.5px}
+.acts{display:flex;gap:2px;margin-top:6px}
+.acts .icon{width:30px;height:30px}
+
+.listv{width:100%;max-width:720px;padding-top:10px}
+.listv h2{font-family:var(--serif);font-weight:400;font-size:28px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center}
+.btn{background:var(--accent);color:#fff;border-radius:9px;padding:8px 14px;font-size:14px}
+.btn:hover{background:var(--accent-h)}
+.listv .row{border:1px solid var(--line);margin-bottom:8px;padding:12px 14px;background:var(--card)}
+
+.wrap{width:100%;max-width:700px;position:relative}
+.box{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:14px 14px 10px;box-shadow:0 2px 14px rgba(0,0,0,.06)}
+.box:focus-within{box-shadow:0 4px 22px rgba(0,0,0,.12)}
+#in{width:100%;border:0;outline:0;background:none;color:var(--text);font-size:16px;resize:none;min-height:44px;max-height:180px;padding:4px 6px;font-family:inherit}
+#in::placeholder{color:var(--muted)}
+.files{display:flex;flex-wrap:wrap;gap:6px;padding:0 4px 6px}
+.file{display:flex;align-items:center;gap:6px;font-size:13px;border:1px solid var(--line);border-radius:8px;padding:4px 8px}
+.file button{color:var(--muted)}
+.bar{display:flex;align-items:center;justify-content:space-between;margin-top:6px}
+.bar>div{display:flex;align-items:center;gap:4px}
+.tag{font-size:12px;color:var(--accent);border:1px solid var(--accent);border-radius:999px;padding:2px 9px}
+.model{font-size:13px;color:var(--muted);padding:6px 10px;border-radius:8px}
+.model:hover{background:var(--hover)}
+.mic.rec{color:#fff;background:#d33;animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.55}}
+.send{width:34px;height:34px;border-radius:9px;background:var(--accent);color:#fff;display:grid;place-items:center;opacity:.4}
+.send.on{opacity:1}.send.on:hover{background:var(--accent-h)}
+
+.pop{position:absolute;bottom:calc(100% + 8px);background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 8px 30px rgba(0,0,0,.16);padding:6px;min-width:250px;z-index:20;display:none}
+.pop.show{display:block}
+.pop .row{justify-content:space-between}
+.pop .row span{display:flex;align-items:center;gap:10px}
+.pop hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+#mm{right:0}#um{bottom:68px;left:10px;min-width:230px;position:fixed}
+.sw{width:32px;height:18px;border-radius:99px;background:var(--line);position:relative;transition:.15s;flex-shrink:0}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:.15s}
+[aria-pressed=true] .sw{background:var(--accent)}[aria-pressed=true] .sw::after{left:16px}
+.chk{color:var(--accent);visibility:hidden}.sel .chk{visibility:visible}
+
+.chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:18px;max-width:700px}
+.chip{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:999px;padding:8px 14px;font-size:14px;color:var(--muted)}
+.chip:hover{background:var(--hover);color:var(--text)}
+.sugg{width:100%;margin-top:12px;display:flex;flex-direction:column;gap:6px}
+.sugg .row{border:1px solid var(--line);color:var(--muted)}
+.note{font-size:12px;color:var(--muted);text-align:center;margin-top:10px}
+[data-view=home] .note{position:absolute;bottom:14px}
+[data-view=list] .wrap,[data-view=list] .note{display:none}
+[data-view]:not([data-view=home]) .hello,[data-view]:not([data-view=home]) .chips,[data-view]:not([data-view=home]) .sugg{display:none}
+[data-view=home] #msgs,[data-view=home] .listv,[data-view=chat] .listv,[data-view=list] #msgs{display:none}
+
+/* Modale connecteurs */
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.4);display:none;place-items:center;z-index:50;padding:16px}
+.ov.show{display:grid}
+.modal{background:var(--card);border-radius:18px;width:100%;max-width:560px;max-height:86vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+.mh{display:flex;justify-content:space-between;align-items:center;padding:16px 18px 8px}
+.mh h2{font-family:var(--serif);font-weight:400;font-size:22px}
+.ms{padding:4px 18px 8px}
+.ms input{width:100%;border:1px solid var(--line);border-radius:10px;padding:9px 12px;background:var(--bg);outline:0}
+.ms input:focus{border-color:var(--accent)}
+.cats{display:flex;gap:6px;padding:0 18px 8px;flex-wrap:wrap}
+.cat{font-size:13px;border:1px solid var(--line);border-radius:99px;padding:4px 11px;color:var(--muted)}
+.cat.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.cl{overflow:auto;padding:0 10px 10px}
+.cn{display:flex;align-items:center;gap:12px;padding:10px;border-radius:10px}
+.cn:hover{background:var(--hover)}
+.lg{width:36px;height:36px;border-radius:9px;display:grid;place-items:center;color:#fff;font-weight:700;flex-shrink:0}
+.cn p{flex:1;font-size:14px}.cn small{display:block;color:var(--muted);font-size:12.5px}
+.cn .btn{padding:6px 12px;font-size:13px}.cn .btn.off{background:none;border:1px solid var(--line);color:var(--text)}
+.mf{padding:10px 18px 14px;font-size:12px;color:var(--muted);border-top:1px solid var(--line)}
+#toast{position:fixed;bottom:24px;left:50%;transform:translate(-50%,20px);background:var(--text);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;pointer-events:none;transition:.25s;z-index:99}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+@media (max-width:800px){
+ aside{position:fixed;inset:0 auto 0 0;z-index:30;transform:translateX(-100%);box-shadow:4px 0 24px rgba(0,0,0,.25)}
+ aside.open{transform:none}.menu-btn{display:grid}.hello{flex-direction:column;gap:10px}
+}
+</style>
+</head>
+<body data-view="home">
+<svg width="0" height="0" style="position:absolute"><defs><g id="sp" stroke="currentColor" stroke-width="4" stroke-linecap="round"><path d="M20 20V4"/><path d="M20 20V4" transform="rotate(45 20 20)"/><path d="M20 20V4" transform="rotate(90 20 20)"/><path d="M20 20V4" transform="rotate(135 20 20)"/><path d="M20 20V4" transform="rotate(180 20 20)"/><path d="M20 20V4" transform="rotate(225 20 20)"/><path d="M20 20V4" transform="rotate(270 20 20)"/><path d="M20 20V4" transform="rotate(315 20 20)"/></g></defs></svg>
+
+<aside id="side">
+  <div class="brand"><svg class="spark" style="width:24px;height:24px" viewBox="0 0 40 40"><use href="#sp"/></svg>Claude</div>
+  <button class="row new" id="newchat"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>Nouvelle conversation</button>
+  <button class="row nav" data-list="chats"><svg class="i" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>Conversations</button>
+  <button class="row nav" data-list="projects"><svg class="i" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Projets</button>
+  <button class="row nav" data-list="artifacts"><svg class="i" viewBox="0 0 24 24"><path d="M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/></svg>Artefacts</button>
+  <button class="row" id="openConn2"><svg class="i" viewBox="0 0 24 24"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5"/></svg>Connecteurs</button>
+  <div class="recent" id="recent"><h2>Récents</h2></div>
+  <div class="pop" id="um">
+    <button class="row" id="themeBtn" aria-pressed="false"><span><svg class="i" viewBox="0 0 24 24"><path d="M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10z"/></svg>Mode sombre</span><i class="sw"></i></button>
+    <button class="row" data-toast="Réglages (démo)"><span><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Réglages</span></button>
+    <button class="row" data-toast="Centre d’aide (démo)"><span><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01"/></svg>Aide</span></button>
+    <hr>
+    <button class="row" data-toast="Déconnecté (démo)"><span><svg class="i" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>Se déconnecter</span></button>
+  </div>
+  <button class="user" id="userBtn"><div class="avatar">A</div><div>Alex<small>Offre gratuite</small></div></button>
+</aside>
+
+<main>
+  <div class="top">
+    <button class="icon menu-btn" id="menu" aria-label="Menu"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <h3 id="title"></h3>
+    <button class="pill" data-toast="Passer à Pro (démo)">Offre gratuite · Mettre à niveau</button>
+  </div>
+
+  <div class="stage">
+    <div class="hello"><svg class="spark go" viewBox="0 0 40 40"><use href="#sp"/></svg><h1 id="greet"></h1></div>
+    <div id="msgs" aria-live="polite"></div>
+    <div class="listv" id="listv"></div>
+
+    <div class="wrap">
+      <div class="pop" id="am">
+        <button class="row" id="addFile"><span><svg class="i" viewBox="0 0 24 24"><path d="M21 12l-8.5 8.5a5 5 0 0 1-7-7L14 5a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 8"/></svg>Ajouter des fichiers</span></button>
+        <button class="row" data-toast="Capture d’écran ajoutée (démo)"><span><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="12" cy="12" r="3"/></svg>Prendre une capture</span></button>
+        <button class="row" id="addConn"><span><svg class="i" viewBox="0 0 24 24"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5"/></svg>Ajouter des connecteurs</span></button>
+        <hr>
+        <button class="row" data-t="web" aria-pressed="false"><span><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>Recherche web</span><i class="sw"></i></button>
+      </div>
+      <div class="pop" id="tm">
+        <button class="row" data-t="think" aria-pressed="false"><span><svg class="i" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z"/></svg>Réflexion étendue</span><i class="sw"></i></button>
+        <button class="row" id="styleBtn"><span><svg class="i" viewBox="0 0 24 24"><path d="M4 20l4-1 11-11a2.1 2.1 0 0 0-3-3L5 16z"/></svg>Style</span><small id="styleVal" style="color:var(--muted)">Normal</small></button>
+      </div>
+      <div class="pop" id="mm">
+        <button class="row sel" data-model="Claude Sonnet 5.5"><span>Sonnet 5.5 <small style="color:var(--muted)">Équilibré</small></span><b class="chk">✓</b></button>
+        <button class="row" data-model="Claude Opus 5.5"><span>Opus 5.5 <small style="color:var(--muted)">Le plus capable</small></span><b class="chk">✓</b></button>
+        <button class="row" data-model="Claude Haiku 5.5"><span>Haiku 5.5 <small style="color:var(--muted)">Rapide</small></span><b class="chk">✓</b></button>
+      </div>
+      <div class="box">
+        <div class="files" id="files"></div>
+        <textarea id="in" rows="1" placeholder="Comment puis-je vous aider aujourd’hui ?" aria-label="Votre message"></textarea>
+        <div class="bar">
+          <div>
+            <button class="icon" id="plus" aria-label="Ajouter"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+            <button class="icon" id="tune" aria-label="Options"><svg class="i" viewBox="0 0 24 24"><path d="M4 8h10M18 8h2M4 16h2M10 16h10"/><circle cx="16" cy="8" r="2"/><circle cx="8" cy="16" r="2"/></svg></button>
+            <span class="tag hidden" id="tagWeb">Web</span><span class="tag hidden" id="tagThink">Réflexion</span>
+          </div>
+          <div>
+            <button class="model" id="modelBtn">Claude Sonnet 5.5 ▾</button>
+            <button class="icon mic" id="mic" aria-label="Dictée vocale"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+            <button class="send" id="send" aria-label="Envoyer"><svg class="i" viewBox="0 0 24 24" style="stroke-width:2.4"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+          </div>
+        </div>
+      </div>
+      <input type="file" id="fileIn" multiple hidden>
+    </div>
+    <div class="chips" id="chips">
+      <button class="chip" data-p="Aide-moi à rédiger un e-mail professionnel."><svg class="i" viewBox="0 0 24 24"><path d="M4 20l4-1 11-11a2.1 2.1 0 0 0-3-3L5 16z"/></svg>Écrire</button>
+      <button class="chip" data-p="Explique-moi comment fonctionne l’intelligence artificielle."><svg class="i" viewBox="0 0 24 24"><path d="M2 9l10-5 10 5-10 5zM6 11v5c3 2.5 9 2.5 12 0v-5"/></svg>Apprendre</button>
+      <button class="chip" data-p="Aide-moi à déboguer ce code Python."><svg class="i" viewBox="0 0 24 24"><path d="M8 8l-4 4 4 4M16 8l4 4-4 4"/></svg>Code</button>
+      <button class="chip" data-p="Donne-moi des idées pour organiser mon week-end."><svg class="i" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8M10 20a2 2 0 0 0 4 0"/></svg>Vie perso</button>
+      <button class="chip" data-p="Surprends-moi avec quelque chose d’intéressant."><svg class="i" viewBox="0 0 24 24"><path d="M12 3l2.5 6 6.5.5-5 4.3 1.6 6.4L12 17l-5.6 3.2L8 13.8 3 9.5 9.5 9z"/></svg>Au choix de Claude</button>
+    </div>
+    <div class="sugg hidden" id="sugg" style="max-width:700px"></div>
+    <p class="note">Claude peut faire des erreurs. Vérifiez les informations importantes.</p>
+  </div>
+</main>
+
+<div class="ov" id="ov"><div class="modal" role="dialog" aria-label="Connecteurs">
+  <div class="mh"><h2>Connecteurs</h2><button class="icon" id="closeConn" aria-label="Fermer"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="ms"><input id="cq" placeholder="Rechercher un connecteur" aria-label="Rechercher"></div>
+  <div class="cats" id="cats"></div>
+  <div class="cl" id="cl"></div>
+  <div class="mf" id="cf"></div>
+</div></div>
+<div id="toast"></div>
+
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const S={web:false,think:false,style:0,model:'Claude Sonnet 5.5',files:[],conn:{'Google Drive':true}};
+const styles=['Normal','Concis','Explicatif'];
+const chats=['Plan de voyage à Lisbonne','Corriger ma lettre de motivation','Recette de pain au levain','Expliquer les intérêts composés','Idées de cadeaux pour Léa'];
+const lists={chats:{t:'Conversations',items:chats,b:'Nouvelle conversation'},projects:{t:'Projets',items:['Voyage à Lisbonne','Mémoire de master','Site du club de rando'],b:'Nouveau projet'},artifacts:{t:'Artefacts',items:['Convertisseur d’unités','Suivi de budget','Quiz de géographie'],b:'Nouvel artefact'}};
+const conns=[['Google Drive','Fichiers et documents','Stockage','#4285f4'],['Gmail','Lire et rédiger des e-mails','Communication','#d93025'],['Google Calendar','Agenda et rendez-vous','Productivité','#1a73e8'],['Slack','Messages d’équipe','Communication','#611f69'],['Notion','Pages et bases de données','Productivité','#2b2b2b'],['GitHub','Dépôts et tickets','Développement','#24292f'],['Asana','Tâches et projets','Productivité','#f06a6a'],['Canva','Créer des designs','Design','#00a5b5'],['Figma','Maquettes et prototypes','Design','#a259ff'],['Linear','Suivi de tickets','Développement','#5e6ad2'],['Atlassian','Jira et Confluence','Développement','#0052cc'],['Zapier','Automatiser des tâches','Automatisation','#ff4f00']];
+let cat='Tous',timer;
+
+function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('show');clearTimeout(timer);timer=setTimeout(()=>e.classList.remove('show'),2200)}
+function closePops(){$$('.pop').forEach(p=>p.classList.remove('show'))}
+function pop(id,btn){const p=$(id),was=p.classList.contains('show');closePops();if(!was)p.classList.add('show')}
+function view(v,t){document.body.dataset.view=v;$('#title').textContent=t||'';$('#side').classList.remove('open');closePops();
+  $$('.nav').forEach(n=>n.classList.toggle('on',v==='list'&&n.dataset.list===t_key))}
+let t_key='';
+const h=new Date().getHours();$('#greet').textContent=(h>=18||h<5?'Bonsoir':'Bonjour')+', Alex';
+if(matchMedia('(prefers-color-scheme:dark)').matches)setTheme(true);
+function setTheme(d){document.documentElement.dataset.theme=d?'dark':'light';$('#themeBtn').setAttribute('aria-pressed',d)}
+
+// Récents
+$('#recent').innerHTML+=chats.map(c=>`<button class="row" data-chat="${c}">${c}</button>`).join('');
+// Navigation
+function home(){t_key='';$('#msgs').innerHTML='';view('home','');$('#in').focus()}
+function showList(k){t_key=k;const L=lists[k];
+  $('#listv').innerHTML=`<h2>${L.t}<button class="btn" id="lb">${L.b}</button></h2>`+L.items.map(i=>`<button class="row" data-open="${k}|${i}">${i}</button>`).join('');
+  view('list',L.t)}
+function openChat(title){t_key='';$('#msgs').innerHTML='';view('chat',title);add('u',title);reply('Reprise de la conversation « '+title+' ». Voici où nous en étions (démo) : dites-moi ce que vous voulez poursuivre.')}
+$('#newchat').onclick=home;
+$$('.nav').forEach(n=>n.onclick=()=>showList(n.dataset.list));
+$('#recent').onclick=e=>{const b=e.target.closest('[data-chat]');if(b)openChat(b.dataset.chat)};
+$('#listv').onclick=e=>{
+  if(e.target.id==='lb'){t_key==='chats'?home():toast(lists[t_key].b+' (démo)');return}
+  const b=e.target.closest('[data-open]');if(!b)return;const[k,i]=b.dataset.open.split('|');k==='chats'?openChat(i):toast('Ouverture : '+i+' (démo)')};
+$('#menu').onclick=()=>$('#side').classList.toggle('open');
+$('#userBtn').onclick=e=>{e.stopPropagation();pop('#um')};
+$('#themeBtn').onclick=()=>setTheme(document.documentElement.dataset.theme!=='dark');
+$$('[data-toast]').forEach(b=>b.onclick=()=>{toast(b.dataset.toast);closePops()});
+document.addEventListener('click',e=>{if(!e.target.closest('.pop')&&!e.target.closest('#plus,#tune,#modelBtn,#userBtn'))closePops()});
+
+// Composer
+const inp=$('#in'),send=$('#send');
+function upd(){inp.style.height='auto';inp.style.height=inp.scrollHeight+'px';send.classList.toggle('on',inp.value.trim().length>0||S.files.length>0)}
+inp.oninput=upd;
+inp.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();go()}};
+$('#plus').onclick=e=>{e.stopPropagation();pop('#am')};
+$('#tune').onclick=e=>{e.stopPropagation();pop('#tm')};
+$('#modelBtn').onclick=e=>{e.stopPropagation();pop('#mm')};
+$$('[data-t]').forEach(b=>b.onclick=()=>{const k=b.dataset.t;S[k]=!S[k];b.setAttribute('aria-pressed',S[k]);
+  $('#tagWeb').classList.toggle('hidden',!S.web);$('#tagThink').classList.toggle('hidden',!S.think)});
+$('#styleBtn').onclick=()=>{S.style=(S.style+1)%3;$('#styleVal').textContent=styles[S.style]};
+$$('[data-model]').forEach(b=>b.onclick=()=>{S.model=b.dataset.model;$$('[data-model]').forEach(x=>x.classList.toggle('sel',x===b));$('#modelBtn').textContent=S.model+' ▾';closePops();toast('Modèle : '+S.model)});
+$('#addFile').onclick=()=>$('#fileIn').click();
+$('#fileIn').onchange=e=>{S.files.push(...[...e.target.files].map(f=>f.name));e.target.value='';drawFiles();closePops()};
+function drawFiles(){$('#files').innerHTML=S.files.map((f,i)=>`<span class="file">📎 ${f.replace(/</g,'&lt;')}<button data-rm="${i}" aria-label="Retirer">✕</button></span>`).join('');upd()}
+$('#files').onclick=e=>{const b=e.target.closest('[data-rm]');if(b){S.files.splice(b.dataset.rm,1);drawFiles()}};
+let rec=false;$('#mic').onclick=function(){rec=!rec;this.classList.toggle('rec',rec);if(rec)toast('Écoute en cours… (démo)');else{inp.value+=(inp.value?' ':'')+'Bonjour Claude';upd();toast('Dictée terminée')}};
+$$('.chip').forEach(c=>c.onclick=()=>{inp.value=c.dataset.p;upd();inp.focus()});
+
+// Conversation
+function add(r,t){const d=document.createElement('div');d.className='m '+r;d.textContent=t;$('#msgs').append(d);d.scrollIntoView({block:'end'});return d}
+function reply(text){const d=add('c','');let i=0;
+  const iv=setInterval(()=>{d.textContent=text.slice(0,i+=3);$('#msgs').scrollTop=1e6;if(i>=text.length){clearInterval(iv);acts(d,text)}},16)}
+function acts(d,text){const a=document.createElement('div');a.className='acts';
+  a.innerHTML='<button class="icon" data-a="copy" aria-label="Copier"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><button class="icon" data-a="up" aria-label="Utile">👍</button><button class="icon" data-a="re" aria-label="Régénérer"><svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5"/></svg></button>';
+  a.onclick=e=>{const b=e.target.closest('[data-a]');if(!b)return;
+    if(b.dataset.a==='copy'){navigator.clipboard&&navigator.clipboard.writeText(text).catch(()=>{});toast('Copié')}
+    if(b.dataset.a==='up')toast('Merci pour votre retour')
+    if(b.dataset.a==='re'){d.remove();a.remove();reply(text)}};
+  d.after(a)}
+function go(){
+  const q=inp.value.trim();if(!q&&!S.files.length)return;
+  if(document.body.dataset.view!=='chat'){$('#msgs').innerHTML='';view('chat',(q||'Fichiers').slice(0,50))}
+  add('u',(q||'')+(S.files.length?'\n📎 '+S.files.join(', '):''));
+  let r='Voici une réponse de démonstration à « '+(q||'vos fichiers')+' ». Modèle : '+S.model+', style '+styles[S.style].toLowerCase()+'.';
+  if(S.web)r+=' La recherche web est activée.';if(S.think)r+=' La réflexion étendue est activée.';
+  const on=Object.keys(S.conn).filter(k=>S.conn[k]);if(on.length)r+=' Connecteurs actifs : '+on.join(', ')+'.';
+  inp.value='';S.files=[];drawFiles();upd();setTimeout(()=>reply(r),350)}
+send.onclick=go;
+
+// Connecteurs
+function openConn(){closePops();$('#ov').classList.add('show');$('#side').classList.remove('open');drawConn();$('#cq').focus()}
+function drawConn(){const q=$('#cq').value.toLowerCase();
+  const cs=['Tous',...new Set(conns.map(c=>c[2]))];
+  $('#cats').innerHTML=cs.map(c=>`<button class="cat ${c===cat?'on':''}" data-c="${c}">${c}</button>`).join('');
+  const L=conns.filter(c=>(cat==='Tous'||c[2]===cat)&&(c[0]+c[1]).toLowerCase().includes(q));
+  $('#cl').innerHTML=L.length?L.map(c=>`<div class="cn"><div class="lg" style="background:${c[3]}">${c[0][0]}</div><p>${c[0]}<small>${c[1]}</small></p><button class="btn ${S.conn[c[0]]?'off':''}" data-k="${c[0]}">${S.conn[c[0]]?'Déconnecter':'Connecter'}</button></div>`).join(''):'<p style="padding:20px;color:var(--muted)">Aucun résultat.</p>';
+  $('#cf').textContent=Object.values(S.conn).filter(Boolean).length+' connecté(s) · démo : '+conns.length+' connecteurs affichés (l’annuaire réel en compte bien plus)'}
+$('#openConn2').onclick=openConn;$('#addConn').onclick=openConn;
+$('#closeConn').onclick=()=>$('#ov').classList.remove('show');
+$('#ov').onclick=e=>{if(e.target.id==='ov')e.target.classList.remove('show')};
+$('#cq').oninput=drawConn;
+$('#cats').onclick=e=>{const b=e.target.closest('[data-c]');if(b){cat=b.dataset.c;drawConn()}};
+$('#cl').onclick=e=>{const b=e.target.closest('[data-k]');if(!b)return;const k=b.dataset.k;S.conn[k]=!S.conn[k];toast(k+(S.conn[k]?' connecté':' déconnecté'));drawConn()};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('#ov').classList.remove('show');closePops()}});
+</script>
+</body>
+</html>

@@ -4,8 +4,10 @@ import {
   Check,
   Code2,
   FileText,
+  FolderOpen,
   Globe,
   Layers,
+  Link2,
   Paperclip,
   Plus,
   Search,
@@ -13,6 +15,7 @@ import {
   Sparkles,
   Square,
   Table2,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -20,6 +23,7 @@ import {
   STUDIO_CONNECTORS,
   type AIModelDescriptor,
   type ConnectorId,
+  type CustomConnectorSpec,
   type GenerationEffortId,
 } from '../../shared/models';
 import {
@@ -40,6 +44,10 @@ interface ModelComposerProps {
   onSelectEffort: (effortId: GenerationEffortId) => void;
   activeConnectorIds: ConnectorId[];
   onToggleConnector: (connectorId: ConnectorId) => void;
+  customConnectors: CustomConnectorSpec[];
+  onToggleCustomConnector: (id: string) => void;
+  onAddCustomConnector: (item: Omit<CustomConnectorSpec, 'id' | 'enabled'>) => void;
+  onDeleteCustomConnector: (id: string) => void;
   selectedStyleId: string;
   onSelectStyle: (styleId: string) => void;
   temperature: number;
@@ -61,6 +69,8 @@ interface ModelComposerProps {
 }
 
 const CONNECTOR_ICONS: Record<ConnectorId, typeof Sparkles> = {
+  web_search: Globe,
+  workspace_ctx: FolderOpen,
   artifacts: Layers,
   code_audit: Code2,
   tables: Table2,
@@ -81,6 +91,10 @@ export function ModelComposer({
   onSelectEffort,
   activeConnectorIds,
   onToggleConnector,
+  customConnectors,
+  onToggleCustomConnector,
+  onAddCustomConnector,
+  onDeleteCustomConnector,
   selectedStyleId,
   onSelectStyle,
   temperature,
@@ -104,6 +118,10 @@ export function ModelComposer({
   const [showDocPaste, setShowDocPaste] = useState(false);
   const [showWebInput, setShowWebInput] = useState(false);
   const [webUrlDraft, setWebUrlDraft] = useState('');
+  const [showAddCustom, setShowAddCustom] = useState(false);
+  const [customName, setCustomName] = useState('');
+  const [customKind, setCustomKind] = useState<'url' | 'context'>('url');
+  const [customValue, setCustomValue] = useState('');
 
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -133,9 +151,28 @@ export function ModelComposer({
   const activeEffort =
     GENERATION_EFFORT_LEVELS.find((e) => e.id === selectedEffortId) || GENERATION_EFFORT_LEVELS[4];
 
+  const enabledCustomCount = customConnectors.filter((c) => c.enabled).length;
   const hasAttachments = Boolean(attachedDocument.trim() || fetchedWebContext.trim());
   const connectorActiveCount =
-    activeConnectorIds.length + (fetchedWebContext.trim() ? 1 : 0) + (attachedDocument.trim() ? 1 : 0);
+    activeConnectorIds.length +
+    enabledCustomCount +
+    (fetchedWebContext.trim() ? 1 : 0) +
+    (attachedDocument.trim() ? 1 : 0);
+
+  const handleSaveCustomConnector = () => {
+    const name = customName.trim();
+    const val = customValue.trim();
+    if (!name || !val) return;
+    onAddCustomConnector({
+      name,
+      kind: customKind,
+      targetUrl: customKind === 'url' ? val : undefined,
+      instructions: customKind === 'context' ? val : undefined,
+    });
+    setCustomName('');
+    setCustomValue('');
+    setShowAddCustom(false);
+  };
 
   const handleTriggerWebFetch = async () => {
     const clean = webUrlDraft.trim();
@@ -157,6 +194,7 @@ export function ModelComposer({
       <input
         ref={fileInputRef}
         type="file"
+        multiple
         accept=".txt,.md,.json,.csv,.ts,.tsx,.js,.jsx,.py,.html,.sql,.xml,.yaml,.yml,.log"
         onChange={onFileUpload}
         className="hidden"
@@ -381,6 +419,123 @@ export function ModelComposer({
                   </button>
                 );
               })}
+
+              {customConnectors.map((conn) => (
+                <div
+                  key={conn.id}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/70 dark:bg-white/[0.04] px-2.5 py-2"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <Link2 className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+                        {conn.name}
+                      </p>
+                      <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                        {conn.kind === 'url' ? conn.targetUrl : conn.instructions}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={conn.enabled}
+                      aria-label={`Activer le connecteur ${conn.name}`}
+                      onClick={() => onToggleCustomConnector(conn.id)}
+                      style={conn.enabled ? { backgroundColor: modelTheme.accentHex } : undefined}
+                      className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer ${
+                        conn.enabled ? '' : 'bg-slate-300 dark:bg-white/20'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                          conn.enabled ? 'translate-x-4.5' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteCustomConnector(conn.id)}
+                      aria-label={`Supprimer le connecteur ${conn.name}`}
+                      className="inline-flex h-6 w-6 items-center justify-center rounded-lg text-slate-400 hover:bg-red-500/12 hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+
+              {!showAddCustom ? (
+                <button
+                  type="button"
+                  onClick={() => setShowAddCustom(true)}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 dark:border-white/20 px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-black/5 dark:hover:bg-white/8 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Ajouter un connecteur</span>
+                </button>
+              ) : (
+                <div className="space-y-2 rounded-xl border border-blue-500/30 bg-white/90 dark:bg-slate-950/90 p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-100">
+                      Nouveau connecteur personnalisé
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddCustom(false)}
+                      className="text-[11px] text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                    >
+                      Annuler
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <input
+                      type="text"
+                      value={customName}
+                      onChange={(e) => setCustomName(e.target.value)}
+                      placeholder="Nom (ex: Mon GitHub)"
+                      aria-label="Nom du connecteur"
+                      className="h-8 rounded-lg border border-slate-200 dark:border-white/12 bg-white dark:bg-slate-900 px-2 text-xs text-slate-900 dark:text-white focus:outline-none"
+                    />
+                    <select
+                      value={customKind}
+                      onChange={(e) => setCustomKind(e.target.value as 'url' | 'context')}
+                      aria-label="Type de connecteur"
+                      className="h-8 rounded-lg border border-slate-200 dark:border-white/12 bg-white dark:bg-slate-900 px-2 text-xs text-slate-900 dark:text-white focus:outline-none"
+                    >
+                      <option value="url">URL / GitHub / API</option>
+                      <option value="context">Contexte / Règles</option>
+                    </select>
+                  </div>
+                  <input
+                    type="text"
+                    value={customValue}
+                    onChange={(e) => setCustomValue(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleSaveCustomConnector();
+                      }
+                    }}
+                    placeholder={
+                      customKind === 'url'
+                        ? 'https://github.com/... ou https://api...'
+                        : 'Ex: Utilise notre architecture Next.js + Prisma...'
+                    }
+                    aria-label={customKind === 'url' ? 'URL du connecteur' : 'Instructions du connecteur'}
+                    className="h-8 w-full rounded-lg border border-slate-200 dark:border-white/12 bg-white dark:bg-slate-900 px-2 text-xs text-slate-900 dark:text-white focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={!customName.trim() || !customValue.trim()}
+                    onClick={handleSaveCustomConnector}
+                    className="w-full rounded-lg bg-slate-950 py-1.5 text-xs font-semibold text-white dark:bg-white dark:text-slate-950 disabled:opacity-45 cursor-pointer"
+                  >
+                    Enregistrer le connecteur
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 

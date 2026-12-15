@@ -32,7 +32,7 @@ export function ArenaView({ models, user, onRequireAuth }: ArenaViewProps) {
   const defaultB = models[2]?.id || models[1]?.id || 'gpt-6.3-astra';
 
   const [prompt, setPrompt] = useState('');
-  const [effortId, setEffortId] = useState<GenerationEffortId>('ultra');
+  const [effortId, setEffortId] = useState<GenerationEffortId>('moyen');
   const [paneA, setPaneA] = useState<PaneState>({
     modelId: defaultA,
     content: '',

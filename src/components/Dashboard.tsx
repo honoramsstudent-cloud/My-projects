@@ -21,6 +21,7 @@ import {
   sanitizeConversationTitle,
   type AIModelDescriptor,
   type ConnectorId,
+  type CustomConnectorSpec,
   type GenerationEffortId,
 } from '../shared/models';
 import {
@@ -33,7 +34,9 @@ import {
 import {
   deleteConversation,
   fetchUrlConnector,
+  loadCustomConnectors,
   persistChatTurn,
+  saveCustomConnectors,
   streamChatCompletion,
   subscribeConversations,
   subscribeMessages,
@@ -47,13 +50,21 @@ import {
 import { MarkdownContent } from './MarkdownContent';
 import { ArenaView } from './dashboard/ArenaView';
 import { CatalogMetricsView } from './dashboard/CatalogMetricsView';
+import { TerminalAgentView } from './dashboard/TerminalAgentView';
 import { ProviderBrandIcon } from './studio/ProviderBrandIcon';
 import { ArtifactCanvasPanel } from './studio/ArtifactCanvasPanel';
 import { ModelComposer } from './studio/ModelComposer';
 import { ModelEmptyCanvas } from './studio/ModelEmptyCanvas';
 import { SwitchModelModal } from './studio/SwitchModelModal';
+import { ClaudeWorkspaceView } from './studio/ClaudeWorkspaceView';
+import {
+  CLAUDE_DIRECTORY_CONNECTORS,
+  CLAUDE_RESPONSE_STYLES,
+  loadClaudeDirectoryState,
+  saveClaudeDirectoryState,
+} from '../shared/claudeData';
 
-export type WorkspaceTab = 'chat' | 'arena' | 'catalog';
+export type WorkspaceTab = 'chat' | 'arena' | 'terminal' | 'catalog';
 
 interface SessionMessage {
   id: string;
@@ -118,8 +129,14 @@ export function Dashboard({
   const [pendingSwitchModelId, setPendingSwitchModelId] = useState<string | null>(null);
 
   const [temperature, setTemperature] = useState<number>(0.7);
-  const [selectedEffortId, setSelectedEffortId] = useState<GenerationEffortId>('ultra');
-  const [activeConnectorIds, setActiveConnectorIds] = useState<ConnectorId[]>([]);
+  const [selectedEffortId, setSelectedEffortId] = useState<GenerationEffortId>('moyen');
+  const [activeConnectorIds, setActiveConnectorIds] = useState<ConnectorId[]>(['web_search']);
+  const [customConnectors, setCustomConnectors] = useState<CustomConnectorSpec[]>(() =>
+    loadCustomConnectors(user?.uid),
+  );
+  const [claudeDirectoryState, setClaudeDirectoryState] = useState<Record<string, boolean>>(() =>
+    loadClaudeDirectoryState(user?.uid),
+  );
   const [selectedStyleId, setSelectedStyleId] = useState<string>('normal');
 
   const modelTheme = useMemo(() => resolveModelTheme(selectedModelId), [selectedModelId]);
@@ -176,6 +193,11 @@ export function Dashboard({
     }
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, [modelMenuOpen]);
+
+  useEffect(() => {
+    setCustomConnectors(loadCustomConnectors(user?.uid));
+    setClaudeDirectoryState(loadClaudeDirectoryState(user?.uid));
+  }, [user?.uid]);
 
   useEffect(() => {
     if (!user) {
@@ -244,11 +266,10 @@ export function Dashboard({
   );
 
   const activeStyle = useMemo(() => {
-    return (
-      STUDIO_RESPONSE_STYLES.find((s) => s.id === selectedStyleId) ||
-      STUDIO_RESPONSE_STYLES[0]
-    );
-  }, [selectedStyleId]);
+    const stylePool =
+      modelTheme.brandKey === 'claude' ? CLAUDE_RESPONSE_STYLES : STUDIO_RESPONSE_STYLES;
+    return stylePool.find((s) => s.id === selectedStyleId) || stylePool[0];
+  }, [modelTheme.brandKey, selectedStyleId]);
 
   const userFirstName = useMemo(() => {
     const raw = user?.displayName || profile?.displayName || '';
@@ -379,15 +400,25 @@ export function Dashboard({
   };
 
   const handleFileUpload = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const content = typeof reader.result === 'string' ? reader.result : '';
-      setAttachedDocument(content.slice(0, 22000));
-      setAttachedDocName(file.name);
-    };
-    reader.readAsText(file);
+    const files = Array.from(e.target.files || []).slice(0, 5);
+    if (files.length === 0) return;
+    void Promise.all(
+      files.map(async (file) => {
+        const content = await file.text();
+        return files.length > 1 ? `=== ${file.name} ===\n${content}` : content;
+      }),
+    )
+      .then((parts) => {
+        setAttachedDocument(parts.join('\n\n').slice(0, 22000));
+        setAttachedDocName(
+          files.length === 1
+            ? files[0].name
+            : `${files.length} fichiers (${files.map((f) => f.name).join(', ')})`,
+        );
+      })
+      .catch(() => {
+        setChatError('Impossible de lire le fichier sélectionné.');
+      });
     e.target.value = '';
   };
 
@@ -395,6 +426,46 @@ export function Dashboard({
     setActiveConnectorIds((prev) =>
       prev.includes(connectorId) ? prev.filter((c) => c !== connectorId) : [...prev, connectorId],
     );
+  };
+
+  const handleToggleDirectoryConnector = (id: string, _name: string) => {
+    setClaudeDirectoryState((prev) => {
+      const next = { ...prev, [id]: !prev[id] };
+      saveClaudeDirectoryState(next, user?.uid);
+      return next;
+    });
+  };
+
+  const handleToggleCustomConnector = (id: string) => {
+    setCustomConnectors((prev) => {
+      const next = prev.map((c) => (c.id === id ? { ...c, enabled: !c.enabled } : c));
+      saveCustomConnectors(next, user?.uid);
+      return next;
+    });
+  };
+
+  const handleAddCustomConnector = (item: Omit<CustomConnectorSpec, 'id' | 'enabled'>) => {
+    const newConn: CustomConnectorSpec = {
+      id: `conn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      name: item.name,
+      kind: item.kind,
+      targetUrl: item.targetUrl,
+      instructions: item.instructions,
+      enabled: true,
+    };
+    setCustomConnectors((prev) => {
+      const next = [newConn, ...prev].slice(0, 12);
+      saveCustomConnectors(next, user?.uid);
+      return next;
+    });
+  };
+
+  const handleDeleteCustomConnector = (id: string) => {
+    setCustomConnectors((prev) => {
+      const next = prev.filter((c) => c.id !== id);
+      saveCustomConnectors(next, user?.uid);
+      return next;
+    });
   };
 
   const handleFetchWebUrl = async (url: string) => {
@@ -416,7 +487,7 @@ export function Dashboard({
     }
   };
 
-  const handleSendMessage = async (overridePrompt?: string) => {
+  const handleSendMessage = async (overridePrompt?: string, customHistory?: SessionMessage[]) => {
     const text = (overridePrompt ?? draftInput).trim();
     if (!text || isStreaming) return;
 
@@ -433,9 +504,10 @@ export function Dashboard({
       setDraftInput('');
     }
 
+    const historySource = customHistory ?? messages;
     const isNewConv = !activeConvId;
     const convId = activeConvId || createClientConvId();
-    const existingCount = messages.length;
+    const existingCount = historySource.length;
     if (isNewConv) {
       skipNextRemoteEmptyRef.current = true;
       setActiveConvId(convId);
@@ -449,15 +521,22 @@ export function Dashboard({
     abortRef.current = controller;
 
     try {
-      const connectorInstructions = activeConnectorIds
+      const baseConnectorInstructions = activeConnectorIds
         .map((id) => STUDIO_CONNECTORS.find((c) => c.id === id)?.instruction || '')
         .filter(Boolean);
+      const directoryInstructions =
+        modelTheme.brandKey === 'claude'
+          ? CLAUDE_DIRECTORY_CONNECTORS.filter((d) => claudeDirectoryState[d.id]).map(
+              (d) => d.instruction,
+            )
+          : [];
+      const connectorInstructions = [...baseConnectorInstructions, ...directoryInstructions];
 
       const conditionedTurns = buildConditionedMessages({
         effortDirective: activeEffortSpec.directive,
         connectorInstructions,
         styleInstruction: activeStyle?.instruction || '',
-        history: messages.map((m) => ({ role: m.role, content: m.content })),
+        history: historySource.map((m) => ({ role: m.role, content: m.content })),
         userPrompt: text,
         attachedDocument,
         fetchedWebContext,
@@ -471,6 +550,9 @@ export function Dashboard({
         temperature,
         maxTokens: activeEffortSpec.recommendedMaxTokens,
         reasoningEffort: activeEffortSpec.upstreamEffort,
+        webSearch: activeConnectorIds.includes('web_search'),
+        includeWorkspace: activeConnectorIds.includes('workspace_ctx'),
+        customConnectors,
         signal: controller.signal,
         onToken: (acc) => setStreamingContent(acc),
       });
@@ -481,8 +563,8 @@ export function Dashboard({
       const nowSuffix = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
       skipNextRemoteEmptyRef.current = true;
-      setMessages((prev) => [
-        ...prev,
+      setMessages(() => [
+        ...historySource,
         {
           id: `u_${nowSuffix}`,
           role: 'user',
@@ -577,6 +659,22 @@ export function Dashboard({
     } finally {
       setIsStreaming(false);
     }
+  };
+
+  const handleRegenerateIndex = async (assistantIdx: number) => {
+    if (isStreaming) return;
+    let userIdx = -1;
+    for (let i = assistantIdx - 1; i >= 0; i -= 1) {
+      if (messages[i]?.role === 'user') {
+        userIdx = i;
+        break;
+      }
+    }
+    if (userIdx === -1) return;
+    const promptToResend = messages[userIdx].content;
+    const trimmedHistory = messages.slice(0, userIdx);
+    setMessages(trimmedHistory);
+    await handleSendMessage(promptToResend, trimmedHistory);
   };
 
   const handleCopyMessage = async (id: string, text: string) => {
@@ -779,6 +877,10 @@ export function Dashboard({
       onSelectEffort={setSelectedEffortId}
       activeConnectorIds={activeConnectorIds}
       onToggleConnector={handleToggleConnector}
+      customConnectors={customConnectors}
+      onToggleCustomConnector={handleToggleCustomConnector}
+      onAddCustomConnector={handleAddCustomConnector}
+      onDeleteCustomConnector={handleDeleteCustomConnector}
       selectedStyleId={selectedStyleId}
       onSelectStyle={setSelectedStyleId}
       temperature={temperature}
@@ -806,6 +908,97 @@ export function Dashboard({
       centeredHeroMode={centeredHeroMode}
     />
   );
+
+  if (activeTab === 'chat' && modelTheme.brandKey === 'claude') {
+    return (
+      <>
+        <ClaudeWorkspaceView
+          models={models}
+          activeModelId={selectedModelId}
+          activeModel={activeModel}
+          user={user}
+          userFirstName={userFirstName}
+          isDark={isDark}
+          onToggleTheme={onToggleTheme}
+          onRequireAuth={onRequireAuth}
+          onSignOut={onSignOut}
+          onBackToLanding={onBackToLanding}
+          onSwitchWorkspaceTab={(tab) => setActiveTab(tab)}
+          onRequestModelSwitch={requestModelSwitch}
+          onSelectClaudeModelDirect={(modelId) => {
+            setSelectedModelId(modelId);
+            setChatError(null);
+          }}
+          conversations={conversations}
+          activeConvId={activeConvId}
+          onNewConversation={handleNewConversation}
+          onSelectConversation={handleSelectSavedConversation}
+          onDeleteConversation={(id) => void handleDeleteConversation(id)}
+          messages={messages}
+          pendingUserPrompt={pendingUserPrompt}
+          streamingContent={streamingContent}
+          isStreaming={isStreaming}
+          chatError={chatError}
+          draftInput={draftInput}
+          onChangeDraft={setDraftInput}
+          onSendMessage={(prompt) => void handleSendMessage(prompt)}
+          onStopStreaming={() => abortRef.current?.abort()}
+          onRegenerateIndex={(idx) => void handleRegenerateIndex(idx)}
+          selectedEffortId={selectedEffortId}
+          onSelectEffort={setSelectedEffortId}
+          activeConnectorIds={activeConnectorIds}
+          onToggleConnector={handleToggleConnector}
+          directoryState={claudeDirectoryState}
+          onToggleDirectoryConnector={handleToggleDirectoryConnector}
+          customConnectors={customConnectors}
+          onToggleCustomConnector={handleToggleCustomConnector}
+          onAddCustomConnector={handleAddCustomConnector}
+          onDeleteCustomConnector={handleDeleteCustomConnector}
+          selectedStyleId={selectedStyleId}
+          onSelectStyle={setSelectedStyleId}
+          temperature={temperature}
+          onChangeTemperature={setTemperature}
+          attachedDocument={attachedDocument}
+          attachedDocName={attachedDocName}
+          onChangeAttachedDocument={setAttachedDocument}
+          onClearAttachedDocument={() => {
+            setAttachedDocument('');
+            setAttachedDocName('');
+          }}
+          fetchedWebTitle={fetchedWebTitle}
+          fetchedWebContext={fetchedWebContext}
+          onFetchWebUrl={handleFetchWebUrl}
+          onClearWebContext={() => {
+            setFetchedWebTitle('');
+            setFetchedWebContext('');
+            setUrlFetchError(null);
+          }}
+          isFetchingUrl={isFetchingUrl}
+          urlFetchError={urlFetchError}
+          onFileUpload={handleFileUpload}
+          textareaRef={textareaRef}
+          fileInputRef={fileInputRef}
+          splitPanelOpen={splitPanelOpen}
+          onToggleSplitPanel={() => setSplitPanelOpen((prev) => !prev)}
+          activeArtifact={activeArtifact}
+          onOpenArtifact={(artifact) => {
+            setActiveArtifact(artifact);
+            setSplitPanelOpen(true);
+          }}
+          onCloseSplitPanel={() => setSplitPanelOpen(false)}
+        />
+        <SwitchModelModal
+          open={Boolean(pendingSwitchModelId)}
+          currentModelId={selectedModelId}
+          targetModelId={pendingSwitchModelId || selectedModelId}
+          targetModelName={pendingTargetModel?.name || pendingSwitchModelId || ''}
+          onContinueSession={handleContinueSessionWithModel}
+          onStartNewSession={handleStartNewSessionWithModel}
+          onCancel={() => setPendingSwitchModelId(null)}
+        />
+      </>
+    );
+  }
 
   return (
     <div
@@ -927,6 +1120,7 @@ export function Dashboard({
             {[
               { id: 'chat' as const, label: 'Chat Studio' },
               { id: 'arena' as const, label: 'Arena' },
+              { id: 'terminal' as const, label: 'Terminal' },
               { id: 'catalog' as const, label: 'Modèles & Métriques' },
             ].map((tab) => {
               const active = activeTab === tab.id;
@@ -1001,6 +1195,21 @@ export function Dashboard({
           {activeTab === 'arena' && (
             <div className="h-full overflow-y-auto">
               <ArenaView models={models} user={user} onRequireAuth={onRequireAuth} />
+            </div>
+          )}
+
+          {activeTab === 'terminal' && (
+            <div className="h-full overflow-y-auto">
+              <TerminalAgentView
+                models={models}
+                activeModelId={selectedModelId}
+                user={user}
+                onRequireAuth={onRequireAuth}
+                customConnectors={customConnectors}
+                onToggleCustomConnector={handleToggleCustomConnector}
+                onAddCustomConnector={handleAddCustomConnector}
+                onDeleteCustomConnector={handleDeleteCustomConnector}
+              />
             </div>
           )}
 

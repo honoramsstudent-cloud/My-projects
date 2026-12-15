@@ -83,6 +83,8 @@ export function resolveEffortSpec(id?: string): GenerationEffortSpec {
 }
 
 export type ConnectorId =
+  | 'web_search'
+  | 'workspace_ctx'
   | 'artifacts'
   | 'code_audit'
   | 'tables'
@@ -96,7 +98,30 @@ export interface StudioConnectorSpec {
   instruction: string;
 }
 
+export interface CustomConnectorSpec {
+  id: string;
+  name: string;
+  kind: 'url' | 'context';
+  targetUrl?: string;
+  instructions?: string;
+  enabled: boolean;
+}
+
 export const STUDIO_CONNECTORS: StudioConnectorSpec[] = [
+  {
+    id: 'web_search',
+    label: 'Accès Internet (Temps réel)',
+    description: 'Recherche Web intelligente et lecture de pages publiques avec sources',
+    instruction:
+      'Connecteur Accès Internet actif : appuie-toi sur les résultats de recherche Web temps réel fournis dans le contexte lorsqu’ils sont présents et cite les liens exacts.',
+  },
+  {
+    id: 'workspace_ctx',
+    label: 'Workspace & Skills locaux',
+    description: 'Partage les fichiers de workspace/ et les skills installés avec le modèle',
+    instruction:
+      'Connecteur Workspace actif : utilise le contexte des fichiers et skills de workspace/ fourni pour répondre avec précision.',
+  },
   {
     id: 'artifacts',
     label: 'Artifacts & Canvas',
@@ -141,6 +166,15 @@ export interface ValidatedChatRequest {
   max_tokens: number;
   stream: boolean;
   reasoning_effort: ReasoningEffortLevel;
+  web_search: boolean;
+  include_workspace: boolean;
+  custom_connectors: Array<{
+    id: string;
+    name: string;
+    kind: 'url' | 'context';
+    targetUrl?: string;
+    instructions?: string;
+  }>;
 }
 
 const KNOWN_MODEL_SPECS: Record<string, Omit<AIModelDescriptor, 'id'>> = {
@@ -371,11 +405,33 @@ export function validateChatPayload(
   const max_tokens = Number.isFinite(rawMaxTokens) ? Math.min(8192, Math.max(256, rawMaxTokens)) : 4096;
 
   const stream = record.stream !== false;
+  const web_search = record.web_search !== false;
+  const include_workspace = record.include_workspace === true;
   const rawEffort = typeof record.reasoning_effort === 'string' ? record.reasoning_effort.trim().toLowerCase() : '';
   const reasoning_effort: ReasoningEffortLevel =
     rawEffort === 'low' || rawEffort === 'medium' || rawEffort === 'high' || rawEffort === 'minimal'
       ? rawEffort
       : 'high';
+
+  const custom_connectors: ValidatedChatRequest['custom_connectors'] = [];
+  if (Array.isArray(record.custom_connectors)) {
+    for (const entry of record.custom_connectors.slice(0, 6)) {
+      if (!entry || typeof entry !== 'object') continue;
+      const obj = entry as Record<string, unknown>;
+      const id = typeof obj.id === 'string' ? obj.id.trim().slice(0, 64) : '';
+      const name = typeof obj.name === 'string' ? obj.name.trim().slice(0, 60) : '';
+      const kind = obj.kind === 'url' ? 'url' : obj.kind === 'context' ? 'context' : null;
+      if (!id || !name || !kind) continue;
+      custom_connectors.push({
+        id,
+        name,
+        kind,
+        targetUrl: typeof obj.targetUrl === 'string' ? obj.targetUrl.trim().slice(0, 600) : undefined,
+        instructions:
+          typeof obj.instructions === 'string' ? obj.instructions.trim().slice(0, 2500) : undefined,
+      });
+    }
+  }
 
   return {
     ok: true,
@@ -386,6 +442,9 @@ export function validateChatPayload(
       max_tokens,
       stream,
       reasoning_effort,
+      web_search,
+      include_workspace,
+      custom_connectors,
     },
   };
 }

@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/shared/models.test.ts src/shared/modelThemes.test.ts"
+    "test": "tsx --test src/shared/models.test.ts src/shared/modelThemes.test.ts src/shared/claudeData.test.ts src/server/agentSandbox.test.ts src/server/webAndSkill.test.ts"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

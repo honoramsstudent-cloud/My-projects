@@ -22,6 +22,7 @@ import {
   sanitizeConversationTitle,
   type AIModelDescriptor,
   type ChatTurnInput,
+  type CustomConnectorSpec,
 } from '../shared/models';
 
 export interface UserProfileRecord {
@@ -549,6 +550,65 @@ export async function fetchUrlConnector(params: {
   };
 }
 
+export function loadCustomConnectors(uid?: string): CustomConnectorSpec[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(`aetheris_custom_connectors_${uid || 'anon'}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is CustomConnectorSpec => {
+        if (!item || typeof item !== 'object') return false;
+        const obj = item as Record<string, unknown>;
+        return (
+          typeof obj.id === 'string' &&
+          typeof obj.name === 'string' &&
+          (obj.kind === 'url' || obj.kind === 'context')
+        );
+      })
+      .slice(0, 12);
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomConnectors(items: CustomConnectorSpec[], uid?: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      `aetheris_custom_connectors_${uid || 'anon'}`,
+      JSON.stringify(items.slice(0, 12)),
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export async function fetchLiveConnector(params: {
+  idToken: string;
+  kind: 'workspace' | 'github' | 'rest_api' | 'web_page';
+  target?: string;
+}): Promise<{ title: string; text: string }> {
+  const response = await fetch('/api/connector', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${params.idToken}`,
+    },
+    body: JSON.stringify({ kind: params.kind, target: params.target || '' }),
+  });
+  const json = (await response.json().catch(() => ({}))) as {
+    title?: string;
+    text?: string;
+    error?: string;
+  };
+  if (!response.ok || !json.text) {
+    throw new Error(json.error || 'Connecteur indisponible.');
+  }
+  return { title: json.title || params.kind, text: json.text };
+}
+
 export async function streamChatCompletion(params: {
   idToken: string;
   model: string;
@@ -556,6 +616,9 @@ export async function streamChatCompletion(params: {
   temperature: number;
   maxTokens: number;
   reasoningEffort?: 'minimal' | 'low' | 'medium' | 'high';
+  webSearch?: boolean;
+  includeWorkspace?: boolean;
+  customConnectors?: CustomConnectorSpec[];
   onToken: (accumulatedText: string) => void;
   signal?: AbortSignal;
 }): Promise<{
@@ -565,6 +628,17 @@ export async function streamChatCompletion(params: {
   latencyMs: number;
 }> {
   const startedAt = performance.now();
+  const activeCustom = (params.customConnectors || [])
+    .filter((c) => c.enabled)
+    .slice(0, 6)
+    .map((c) => ({
+      id: c.id,
+      name: c.name,
+      kind: c.kind,
+      targetUrl: c.targetUrl,
+      instructions: c.instructions,
+    }));
+
   const response = await fetch('/api/chat', {
     method: 'POST',
     headers: {
@@ -576,7 +650,10 @@ export async function streamChatCompletion(params: {
       messages: params.messages,
       temperature: params.temperature,
       max_tokens: params.maxTokens,
-      reasoning_effort: params.reasoningEffort || 'high',
+      reasoning_effort: params.reasoningEffort || 'medium',
+      web_search: params.webSearch !== false,
+      include_workspace: Boolean(params.includeWorkspace),
+      custom_connectors: activeCustom,
       stream: true,
     }),
     signal: params.signal,
@@ -632,6 +709,24 @@ export async function streamChatCompletion(params: {
   let promptTokens = params.messages.reduce((sum, m) => sum + estimateTokenCount(m.content), 0);
   let completionTokens = 0;
 
+  let rafId: number | null = null;
+  let dirtyToken = false;
+
+  const scheduleTokenFlush = () => {
+    if (dirtyToken) return;
+    dirtyToken = true;
+    const flush = () => {
+      dirtyToken = false;
+      rafId = null;
+      params.onToken(formatStreamOutput(reasoningAccum, contentAccum, false));
+    };
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      rafId = window.requestAnimationFrame(flush);
+    } else {
+      flush();
+    }
+  };
+
   const processSseLine = (rawLine: string) => {
     const line = rawLine.trim();
     if (!line || !line.startsWith('data:')) return;
@@ -680,7 +775,7 @@ export async function streamChatCompletion(params: {
         contentAccum += contentDelta;
       }
       if (reasoningDelta || contentDelta) {
-        params.onToken(formatStreamOutput(reasoningAccum, contentAccum, false));
+        scheduleTokenFlush();
       }
       if (parsed.usage?.prompt_tokens) promptTokens = parsed.usage.prompt_tokens;
       if (parsed.usage?.completion_tokens) completionTokens = parsed.usage.completion_tokens;
@@ -710,6 +805,11 @@ export async function streamChatCompletion(params: {
     }
   }
 
+  if (rafId !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+    window.cancelAnimationFrame(rafId);
+    rafId = null;
+  }
+
   const finalOutput = formatStreamOutput(reasoningAccum, contentAccum, true);
   if (finalOutput) {
     params.onToken(finalOutput);
@@ -725,3 +825,147 @@ export async function streamChatCompletion(params: {
     latencyMs: Math.round(performance.now() - startedAt),
   };
 }
+
+export interface PendingAgentTool {
+  id: string;
+  name: 'bash' | 'str_replace_based_edit_tool' | 'install_skill';
+  input: Record<string, unknown>;
+  summary: string;
+  safetyViolation: string | null;
+}
+
+export interface AgentExecutedToolLog {
+  id: string;
+  name: string;
+  summary: string;
+  decision: 'approved' | 'denied' | 'blocked';
+  ok: boolean;
+  output: string;
+  timedOut?: boolean;
+  truncated?: boolean;
+}
+
+export interface WebSearchCitation {
+  title: string;
+  url: string;
+}
+
+export interface WorkspaceFileEntry {
+  path: string;
+  size: number;
+}
+
+export interface InstalledSkillInfo {
+  slug: string;
+  name: string;
+  description: string;
+  path: string;
+  excerpt: string;
+}
+
+export interface AgentTurnResponse {
+  sessionId: string;
+  status: 'awaiting_approval' | 'completed' | 'max_turns_reached';
+  model: string;
+  backend: 'anthropic' | 'gateway';
+  turnCount: number;
+  maxTurns: number;
+  assistantText: string;
+  webCitations: WebSearchCitation[];
+  pendingTools: PendingAgentTool[];
+  executedTools: AgentExecutedToolLog[];
+  files: WorkspaceFileEntry[];
+  installedSkills: InstalledSkillInfo[];
+}
+
+async function postAgentRequest<T>(idToken: string, payload: Record<string, unknown>): Promise<T> {
+  const response = await fetch('/api/agent', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = (await response.json().catch(() => ({}))) as T & { error?: string };
+  if (!response.ok) {
+    throw new Error(data.error || `Erreur Terminal Agent (${response.status}).`);
+  }
+  return data;
+}
+
+export function fetchAgentWorkspaceFiles(idToken: string): Promise<{
+  files: WorkspaceFileEntry[];
+  installedSkills: InstalledSkillInfo[];
+  anthropicConfigured: boolean;
+  gatewayConfigured: boolean;
+}> {
+  return postAgentRequest(idToken, { action: 'workspace_files' });
+}
+
+export function readAgentWorkspaceFile(
+  idToken: string,
+  filePath: string,
+): Promise<{ path: string; content: string }> {
+  return postAgentRequest(idToken, { action: 'read_file', path: filePath });
+}
+
+export function startAgentTerminalTurn(params: {
+  idToken: string;
+  prompt: string;
+  model?: string;
+  sessionId?: string;
+  effort?: 'low' | 'medium' | 'high';
+  customConnectors?: CustomConnectorSpec[];
+}): Promise<AgentTurnResponse> {
+  const activeCustom = (params.customConnectors || [])
+    .filter((c) => c.enabled)
+    .slice(0, 6)
+    .map((c) => ({
+      id: c.id,
+      name: c.name,
+      kind: c.kind,
+      targetUrl: c.targetUrl,
+      instructions: c.instructions,
+    }));
+
+  return postAgentRequest(params.idToken, {
+    action: 'start',
+    prompt: params.prompt,
+    model: params.model,
+    sessionId: params.sessionId,
+    effort: params.effort || 'low',
+    customConnectors: activeCustom,
+  });
+}
+
+export function proposeSkillInstallTurn(params: {
+  idToken: string;
+  model?: string;
+  sourceUrl?: string;
+  skillMarkdown?: string;
+  skillName?: string;
+}): Promise<AgentTurnResponse> {
+  return postAgentRequest(params.idToken, {
+    action: 'install_skill',
+    model: params.model,
+    sourceUrl: params.sourceUrl,
+    skillMarkdown: params.skillMarkdown,
+    skillName: params.skillName,
+  });
+}
+
+export function submitAgentToolDecisions(params: {
+  idToken: string;
+  sessionId: string;
+  model?: string;
+  decisions: Record<string, 'approve' | 'deny'>;
+}): Promise<AgentTurnResponse> {
+  return postAgentRequest(params.idToken, {
+    action: 'decide',
+    sessionId: params.sessionId,
+    model: params.model,
+    decisions: params.decisions,
+  });
+}
+
